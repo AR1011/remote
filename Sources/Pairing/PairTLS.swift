@@ -160,6 +160,11 @@ public enum PairTLS {
         for s in suites { sec_protocol_options_append_tls_ciphersuite(sec, tls_ciphersuite_t(rawValue: s)!) }
         sec_protocol_options_set_min_tls_protocol_version(sec, .TLSv12)
         sec_protocol_options_set_max_tls_protocol_version(sec, .TLSv12)
+        // Every session does a full PSK handshake. With resumption on, macOS 15 lets a client resume an earlier
+        // session to the same address under another identity, which skips the host's PSK lookup (the hello proof
+        // still refuses it). A resumed session would also reuse old key material and lose forward secrecy.
+        sec_protocol_options_set_tls_resumption_enabled(sec, false)
+        sec_protocol_options_set_tls_tickets_enabled(sec, false)
         let p = NWParameters(tls: tls, tcp: tcp)
         p.serviceClass = .interactiveVideo
         return p
