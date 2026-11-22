@@ -70,32 +70,14 @@ pairing. To revoke a Mac, unpair it in Settings, Paired Macs, on either side.
 
 [docs/USAGE.md](docs/USAGE.md) covers every option, the command line, and troubleshooting.
 
-## Screenshots
-
-| Typing the code | Paired | Paired Macs |
-|---|---|---|
-| <img src="docs/images/pair-client-entry-dark.png" width="260" alt="Typing the pairing code"> | <img src="docs/images/pair-host-paired-dark.png" width="260" alt="The host after pairing"> | <img src="docs/images/settings-paired-dark.png" width="280" alt="Settings, Paired Macs"> |
-
-| Choosing an icon | A relayed tailnet session | Remote lock screen |
-|---|---|---|
-| <img src="docs/images/icon-picker-dark.png" width="200" alt="Choosing the icon for a paired Mac"> | <img src="docs/images/panel-relayed-dark.png" width="220" alt="The panel during a relayed session"> | <img src="docs/images/lock-screen-dark.png" width="280" alt="Typing the remote Mac's password"> |
-
-The screenshots are rendered from the real SwiftUI views with made-up names, addresses and stats. Light versions are
-in `docs/images/`, and `scripts/render-screenshots/render.sh` regenerates them.
-
 ## How it works
 
-```
- host Mac (Remote Host)                                      client Mac (Remote)
- +------------------------------------------+               +---------------------------------------+
- | virtual displays (CGVirtualDisplay)      |               | one full-screen window per display    |
- |   -> ScreenCaptureKit, dirty rects       |   TLS 1.2 PSK |   <- Metal presenter, no vsync wait   |
- |   -> 2x2 tiles, changed ones only        |  -----------> |   <- VideoToolbox HEVC decode         |
- |   -> VideoToolbox HEVC encode            |    TCP 7878   |   <- tile assembler                   |
- |   -> relay socket                        | <-----------  | mouse, keys, acks, pings              |
- | input injection, lock detection          |               | lock-screen and stats overlays        |
- +------------------------------------------+               +---------------------------------------+
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.png">
+    <img src="docs/images/how-it-works-light.png" width="900" alt="The host captures its virtual displays, splits them into tiles and encodes the changed ones as HEVC. The client receives the tiles, decodes them and shows each display full screen, and sends mouse and keyboard input back.">
+  </picture>
+</p>
 
 The client always opens the connection, and nothing listens on the client.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the pipeline and the measurements behind each choice.

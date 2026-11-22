@@ -195,5 +195,8 @@ MainActor.assumeIsolated {
     wired.encode = 6.4; wired.network = 0.8; wired.decode = 1.2; wired.rtt = 0.6
     for scheme in Scheme.allCases { writeHero(scheme, hosting: waiting, screens: fakeScreens, stats: wired, now: now) }
 
+    // The README's "How it works" diagram (Diagram.swift).
+    for scheme in Scheme.allCases { writeDiagram(scheme) }
+
     UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
 }
