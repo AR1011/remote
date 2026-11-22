@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Build
+        run: swift build
+      - name: Pairing selftest
+        run: .build/debug/pairing-selftest
+      - name: Discovery selftest
+        run: .build/debug/discovery-selftest
+      - name: End-to-end pairing (one Mac, synthetic frames)
+        run: scripts/e2e-pairing.sh
