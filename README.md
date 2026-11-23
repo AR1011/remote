@@ -32,6 +32,7 @@ monitors. The load was an animated test window on each 3840x2160 virtual display
   either Mac can revoke the other.
 - One menu bar panel lists your paired Macs, Macs nearby (Bonjour) and Macs on your tailnet (Tailscale). You can also
   add any address by hand.
+- Copy on one Mac and paste on the other while a session runs. Text, rich text and images work in both directions.
 - Each Mac shows as a MacBook, Mac mini, Mac Studio, iMac or Mac Pro. Remote detects the type and shares it when you
   pair, and you can pick another icon per Mac.
 
@@ -104,7 +105,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 - Virtual displays use private CoreGraphics interfaces. A macOS update can break them, and the app can't ship on the
   Mac App Store. The bundles are ad-hoc signed.
-- There is no audio and no clipboard sync, and only one client can connect at a time.
+- There is no audio, and only one client can connect at a time.
 - Two busy 4K displays are limited by the host's media engine (about 47 fps each on an M2 Pro). Wi-Fi adds latency
   spikes of 60 to 160 ms at the 95th percentile.
 - The remote lock screen's password field isn't captured. Remote draws its own field and shows a dot per character.

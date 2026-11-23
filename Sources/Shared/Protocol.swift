@@ -20,10 +20,13 @@ public enum MsgType: UInt8 {
     case unpairAck = 22     // host -> client: empty
     case helloReject = 23   // host -> client: JSON HelloRejectMsg, then the host closes
     case pathInfo = 24      // client -> host: JSON PathInfo, every 2 s
+    case clipboard = 25     // both ways, only when Hello.clipboard and HelloAck.clipboard are both true: one chunk of a
+                            // clipboard transfer (Clipboard.swift). Older peers drop unknown types.
 }
 
 /// 4: pairing (Hello.deviceID/proof/clientKind, pairSetup, unpair, helloReject, pathInfo). HelloAck.hostKind and
-/// Hello.clientKind (which replaced the unused clientModel) are optional: older peers leave them out.
+/// Hello.clientKind (which replaced the unused clientModel) are optional: older peers leave them out. So are
+/// Hello.clipboard and HelloAck.clipboard (clipboard sync, message 25), which is why the version stayed 4.
 public let protocolVersion = 4
 public let defaultPort: UInt16 = 7878
 
@@ -49,11 +52,13 @@ public struct Hello: Codable {
     public var proof: String?
     /// What sort of Mac the client is (its icon on the host); the host stores it as the record's peerKind.
     public var clientKind: MacKind?
+    /// The client wants clipboard sync (its "Share clipboard" setting, `--no-clipboard`). Absent means no.
+    public var clipboard: Bool?
     public init(version: Int, displays: [DisplayRequest], codec: String, bitrateMbps: Int, localCursor: Bool,
-                deviceID: String? = nil, proof: String? = nil, clientKind: MacKind? = nil) {
+                deviceID: String? = nil, proof: String? = nil, clientKind: MacKind? = nil, clipboard: Bool? = nil) {
         self.version = version; self.displays = displays; self.codec = codec; self.bitrateMbps = bitrateMbps
         self.localCursor = localCursor
-        self.deviceID = deviceID; self.proof = proof; self.clientKind = clientKind
+        self.deviceID = deviceID; self.proof = proof; self.clientKind = clientKind; self.clipboard = clipboard
     }
 }
 
@@ -114,8 +119,12 @@ public struct HelloAck: Codable {
     public var source: String         // "synthetic" | "screen"
     /// What sort of Mac the host is; the client stores it as the record's peerKind.
     public var hostKind: MacKind?
-    public init(displays: [DisplayInfo], codec: String, source: String, hostKind: MacKind? = nil) {
+    /// The host agrees to clipboard sync: the hello asked for it and the host's "Share clipboard" is on. Sync runs
+    /// only when this and Hello.clipboard are both true. Absent means no.
+    public var clipboard: Bool?
+    public init(displays: [DisplayInfo], codec: String, source: String, hostKind: MacKind? = nil, clipboard: Bool? = nil) {
         self.displays = displays; self.codec = codec; self.source = source; self.hostKind = hostKind
+        self.clipboard = clipboard
     }
 }
 

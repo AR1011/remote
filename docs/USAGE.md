@@ -5,6 +5,7 @@
 - [The launcher](#the-launcher)
 - [Menu bar](#menu-bar)
 - [Keyboard shortcuts](#keyboard-shortcuts)
+- [Clipboard](#clipboard)
 - [rhost options](#rhost-options)
 - [Session options](#session-options)
 - [Environment variables](#environment-variables)
@@ -173,6 +174,29 @@ These work on the client during a session.
 | ⌃⌥⇧S | Show or hide the stats overlay |
 | ⌃⌥⌘Esc | Turn key capture off or on (with `--capture`) |
 
+## Clipboard
+
+While a session runs, what you copy on either Mac can be pasted on the other.
+
+- **What syncs:** plain text, rich text (RTF), HTML, URLs, PNG and JPEG images. Every one of these types on the copied
+  item goes, so rich text keeps its formatting. An image that is only TIFF is sent as PNG.
+- **What doesn't:** files, every item after the first when several are copied, and anything a password manager marks
+  as concealed, transient or auto-generated. Those copies are skipped entirely.
+- **Size cap:** 32 MB per copy. A bigger copy is skipped, and the log says so (types and sizes only).
+- **When:** only copies made after the session started. A locked host doesn't send its clipboard, and copies made
+  while it is locked aren't sent later. It still receives one.
+- **Paste right after a copy:** ⌘V on the client waits up to 1 s until the copied item has gone to the host.
+  Large images are sent in pieces at about 30% of the session's bitrate, so video keeps flowing.
+- **Privacy prompt:** on macOS 15.4 and later, macOS may ask on each Mac whether an app may paste from other apps:
+  Remote on the Mac you sit at, Remote Host on the Mac you control. On the host the prompt shows on its screens, so
+  you see it in the session. Allow it, or choose Always Allow for that app in System Settings, Privacy & Security,
+  Paste from Other Apps, so it doesn't ask again. With Deny, that Mac doesn't send its clipboard (the log says so once).
+- **Setting:** Settings, This Mac, Share clipboard. It is on by default and covers both roles, so sync runs only when
+  both Macs have it on. A change applies to the next session. For a session started by hand, `--no-clipboard` turns it
+  off.
+
+Remote never logs clipboard contents, only types and byte counts.
+
 ## rhost options
 
 | Flag | Meaning |
@@ -220,6 +244,7 @@ log says the same.
 | `--present-sync 0\|1` | Metal: wait for vsync. The default is 0, which is about 9 ms sooner and can tear. |
 | `--drawables 2\|3` | Metal: the `maximumDrawableCount`. The default is 3; 2 measured worse. |
 | `--metal-cs none` | Metal: no layer colorspace. The default is sRGB. |
+| `--no-clipboard` | No clipboard sync in this session. The launcher passes it when Share clipboard is off. |
 | `--headless` | No windows: decode only and print stats. For testing. |
 | `--duration S` | Exit after S seconds. |
 | `--dump DIR` | Write a PNG of each display's frame at frame `--dump-at N` (the default is 120). |
@@ -233,7 +258,7 @@ sends the same as `pathInfo` to the host, which sizes its flow-control window by
 
 | Variable | Side | Effect |
 |---|---|---|
-| `REMOTE_STATE_DIR=path` | both | Move the state directory (`~/Library/Application Support/Remote`: device ID, pairs, keys, `host.lock`), for example to run two identities on one Mac. |
+| `REMOTE_STATE_DIR=path` | both | Move the state directory (`~/Library/Application Support/Remote`: device ID, pairs, keys, `host.lock`, `settings.json` with Share clipboard), for example to run two identities on one Mac. |
 | `RHOST_PAIR_LIFETIME=S` | host | Test hook: pairing window lifetime in seconds, 1 to 3600 (default 300). |
 | `RHOST_DEV_PAIRCODE=1` | host | Test hook, with `--foreground` only: log each pairing code, and let SIGUSR1 open a new pairing window. |
 | `RHOST_OPEN_PAIRING=1` | host | Test hook: open a pairing window once listening (the same as `--open-pairing`). |
@@ -242,6 +267,8 @@ sends the same as `pathInfo` to the host, which sizes its flow-control window by
 | `TAILSCALE_CLI=path` | both | Test hook: the Tailscale CLI to use. In release builds only a path that isn't executable counts: it turns the CLI off. |
 | `RHOST_LOG=path` | host | Append the log to this file (the SMAppService job logs to `~/Library/Logs/Remote Host.log`). |
 | `RHOST_BONJOUR=0` | host | Don't advertise on Bonjour. |
+| `REMOTE_PASTEBOARD=name` | both | Test hook: clipboard sync uses the named pasteboard `name` instead of the general one, so two processes on one Mac don't share it. `Remote --pb-write NAME TYPE FILE`, `--pb-read NAME TYPE` and `--pb-release NAME` set, read and release a named pasteboard. |
+| `RHOST_TEST_LOCKED_FILE=path` | host | Test hook: the host counts as locked while this file exists. |
 
 | `RHOST_TILES=CxR` | host | Tile grid (the same as `--tiles`). |
 | `RHOST_RELAY=0` | host | Listen with the NWListener directly instead of the relay socket. This caps the host at about 110 Mbps; see ARCHITECTURE. |
@@ -263,7 +290,7 @@ sends the same as `pathInfo` to the host, which sizes its flow-control window by
 
 "Test hook": only in builds with `REMOTE_DEV_TOOLS`, which debug builds have; for a release bundle with them, run
 `DEV_TOOLS=1 scripts/bundle.sh` (for `scripts/e2e-pairing.sh --bundle`), and never ship it. Release builds ignore
-them. `--open-pairing`, `Remote --pair-cli` and `Remote --pairs allow` are test hooks too.
+them. `--open-pairing`, `Remote --pair-cli`, `Remote --pairs allow` and `Remote --pb-…` are test hooks too.
 
 The launcher passes its own environment on to the sessions it starts, so you can set one of these for a launcher run:
 

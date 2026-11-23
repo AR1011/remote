@@ -43,7 +43,8 @@ flowchart LR
    that changed while it was held back keeps its dirty flag and is sent later from the held frame.
 5. **Transport.** All traffic uses one TCP connection, which the client opens, wrapped in TLS 1.2 PSK with
    the pair's key (only paired Macs can connect; [PAIRING.md](PAIRING.md)). The messages
-   are length-prefixed: hello and ack, video tiles, input, acks, pings, cursor images, and lock status.
+   are length-prefixed: hello and ack, video tiles, input, acks, pings, cursor images, lock status, and clipboard
+   chunks.
 6. **Decode and present.** The client decodes each tile with VideoToolbox, assembles a whole group, and draws it into
    a `CAMetalLayer` without vsync.
 7. **Input.** The client sends mouse events in display coordinates and keys as key codes. With `--capture`, an event
@@ -53,6 +54,37 @@ flowchart LR
    Typed keys still reach the real password field.
 
 ## Design decisions
+
+### Clipboard
+
+Both sides run the same `ClipboardSync` (`Sources/Shared/ClipboardSync.swift`), and only when `Hello.clipboard` and
+`HelloAck.clipboard` are both true (each Mac's Share clipboard setting; the client's `--no-clipboard`).
+
+- **Wire.** Message `clipboard` (25), both ways. Each message is one chunk: u32 transfer id, u32 chunk index, u32 chunk
+  count, then up to 256 KB. The reassembled transfer is a u32 JSON length, the JSON
+  `{"items": [{"type": UTI, "size": bytes}]}`, then the item bytes back to back. Chunk 0 must hold the whole JSON.
+  A new transfer id cancels the one in progress. The receiver checks the chunk count, each size and the total
+  against the 32 MB cap before it reserves memory, wants the chunks in order, drops a transfer that gets no chunk for
+  30 s, and writes only the synced types (`Sources/Shared/Clipboard.swift`).
+- **Detection.** There is no pasteboard notification, so a timer checks `changeCount` every 300 ms and reads the
+  pasteboard only when it moved. The count at the session start is the baseline. After writing a received clipboard
+  the side records the count `clearContents()` returned, so it never sends it back. It also keeps a digest of the
+  clipboard it received and doesn't send an identical one back, so an app that rewrites the clipboard on both Macs
+  can't bounce it forever.
+- **Reads off the stream.** Reading the general pasteboard can show the "Paste from other apps" alert on macOS 15.4+
+  and block until it is answered. So reads run on a serial queue of their own, never on the video or network queues.
+  With `accessBehavior == .alwaysDeny` a side doesn't read at all.
+- **Pacing.** A transfer of one chunk goes at once. Longer ones send a chunk, then wait as long as that chunk takes at
+  30% of the session's video bitrate (the per-display bitrate times the displays), at least 20 Mbps on a LAN. On a
+  WAN or relayed path (`pathInfo`) there is no floor, and the host also uses none until the first `pathInfo`. Chunks
+  never go more than 3 s apart, whatever the rate.
+- **Paste ordering.** The host writes a received clipboard on the main queue, the queue its input is injected on, so
+  it is on the pasteboard before input that arrived after it. A ⌘V on the client right after a copy (the count moved,
+  or a transfer is still going) is held, with all input after it, until the last chunk is handed to the connection,
+  for at most 1 s.
+- **Lock.** The host doesn't read or send its clipboard while it is locked (or its session state is unknown), and the
+  copies made then are dropped: on each lock and unlock the current count becomes the baseline, and a transfer in
+  progress stops.
 
 ### Tiles (2×2, only the changed ones)
 

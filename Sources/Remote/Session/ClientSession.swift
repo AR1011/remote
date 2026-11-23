@@ -30,6 +30,7 @@ import RemoteUI
 //   --present-sync 0|1  metal: CAMetalLayer.displaySyncEnabled (default 0; env RCLIENT_PRESENT_SYNC)
 //   --drawables N       metal: CAMetalLayer.maximumDrawableCount, 2 or 3 (default 3; env RCLIENT_DRAWABLES)
 //   --metal-cs none     metal: no layer colorspace (no colour matching; default srgb)
+//   --no-clipboard      no clipboard sync this session (the launcher passes it when "Share clipboard" is off)
 
 struct ClientOptions {
     var host = ""
@@ -60,6 +61,7 @@ struct ClientOptions {
     var presentSync = ProcessInfo.processInfo.environment["RCLIENT_PRESENT_SYNC"] == "1"
     var drawables = Int(ProcessInfo.processInfo.environment["RCLIENT_DRAWABLES"] ?? "") ?? 3
     var metalColorspace = "srgb"
+    var clipboard = true
 }
 
 func parseClientArgs() -> ClientOptions {
@@ -95,6 +97,7 @@ func parseClientArgs() -> ClientOptions {
         case "--present-sync": o.presentSync = (it.next() ?? "0") != "0"
         case "--drawables": o.drawables = Int(it.next() ?? "") ?? o.drawables
         case "--metal-cs": o.metalColorspace = it.next() ?? o.metalColorspace
+        case "--no-clipboard": o.clipboard = false
         default: log("unknown arg \(a)")
         }
     }
@@ -144,6 +147,12 @@ final class Client: NSObject, NSApplicationDelegate {
     var wan = false
     var pathTimer: DispatchSourceTimer?
     var hostName: String { copts.name ?? copts.host }
+    /// Clipboard sync (nil with --no-clipboard). Runs once the helloAck agreed to it; until then it ignores
+    /// clipboard messages.
+    var clipboard: ClipboardSync?
+    /// Main. Input held back after a Cmd-V until the clipboard it pastes has gone out (holdPaste).
+    var heldInput: [InputEvent]?
+    var holdGen = 0
 
     func makeCursor(_ d: Data) -> NSCursor? {
         var r = ByteReader(d)
@@ -179,6 +188,9 @@ final class Client: NSObject, NSApplicationDelegate {
             }
         }
         buildRequests()
+        if copts.clipboard {
+            clipboard = ClipboardSync(side: "client", send: { [weak self] d in self?.conn.send(.clipboard, d) }, writeQueue: .main)
+        }
         netQueue.sync { dial() }
         // Don't sit forever on a wrong address: the launcher is waiting to show what went wrong. This also bounds
         // the TLS handshake (connected is set once TLS is up).
@@ -242,7 +254,7 @@ final class Client: NSObject, NSApplicationDelegate {
             log("connected to \(copts.host):\(copts.port) (paired)")
             self.connected = true
             var h = Hello(version: protocolVersion, displays: self.requests, codec: copts.codec,
-                          bitrateMbps: self.bitrate, localCursor: copts.localCursor)
+                          bitrateMbps: self.bitrate, localCursor: copts.localCursor, clipboard: copts.clipboard)
             guard self.auth.fill(&h, conn: self.conn.conn) else {
                 self.exitCode = .badKey
                 self.conn.close("could not compute the hello proof")
@@ -300,6 +312,7 @@ final class Client: NSObject, NSApplicationDelegate {
         guard let rtt = rtts.minMs else { return }
         let p = PathInfo(rttMs: rtt, relayed: copts.path == .tailnetRelayed, wan: wan)
         conn.sendJSON(.pathInfo, p)
+        clipboard?.setRate(sessionMbps: bitrate * max(1, requests.count), wanOrRelayed: p.wan || p.relayed)
         statsLock.lock(); streamPath = StreamPath(p); statsLock.unlock()
         if wan || !pathLogged { pathLogged = true; log(SessionPathReport.line(p)) }
     }
@@ -342,6 +355,8 @@ final class Client: NSObject, NSApplicationDelegate {
         pathTimer = pt
     }
     var pingTimer: DispatchSourceTimer?
+    /// netQueue.
+    var ignoredClipboard = false
     var remoteLocked = false
     var typedWhileLocked = 0
     var lockPhase = LockPhase.typing
@@ -359,6 +374,14 @@ final class Client: NSObject, NSApplicationDelegate {
             log("host ack: source=\(ack.source) " + ack.displays.map { "\($0.pixelWidth)x\($0.pixelHeight)" }.joined(separator: ", "))
             ack0Count = ack.displays.count
             setupDisplays(ack)   // decoders on netQueue; windows hop to main
+            if let c = clipboard {
+                if ack.clipboard == true {
+                    c.setRate(sessionMbps: bitrate * max(1, requests.count), wanOrRelayed: wan || copts.path == .tailnetRelayed)
+                    c.start()
+                } else {
+                    log("clipboard: off for this session (the host doesn't share its clipboard)")
+                }
+            }
             // The host's kind (its icon here): existing pairs learn it on their next session. Off netQueue (a file write).
             if let k = ack.hostKind {
                 let id = auth.hostID
@@ -395,6 +418,11 @@ final class Client: NSObject, NSApplicationDelegate {
             let r = (try? JSONDecoder().decode([String: String].self, from: d))?["reason"].flatMap(HelloRejectReason.init)
             exitCode = r.map(SessionExit.init) ?? .notAllowed
             conn.close("rejected by the host: \(r?.rawValue ?? "unknown reason")")
+        case .clipboard:
+            if let c = clipboard { c.receive(d) } else if !ignoredClipboard {
+                ignoredClipboard = true
+                log("clipboard: ignored a clipboard message (--no-clipboard)")
+            }
         case .cursor:
             guard let c = makeCursor(d) else { return }
             DispatchQueue.main.async {
@@ -596,7 +624,36 @@ final class Client: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Main.
     func sendInput(_ e: InputEvent) {
+        guard connected else { return }
+        if heldInput != nil { heldInput!.append(e); return }
+        if e.kind == .key, e.down, e.keyCode == 9,   // V
+           CGEventFlags(rawValue: e.modifierFlags).contains(.maskCommand), let c = clipboard, c.pasteShouldWait() {
+            holdPaste(e, c)
+            return
+        }
+        deliverInput(e)
+    }
+
+    /// Main. A Cmd-V right after a copy: hold it, and any input after it, until the last chunk of that clipboard was
+    /// handed to the connection (at most 1 s), so the host has it before the paste.
+    func holdPaste(_ e: InputEvent, _ c: ClipboardSync) {
+        heldInput = [e]
+        holdGen += 1
+        let gen = holdGen, t0 = nowNs()
+        let release: (Bool) -> Void = { [weak self] timedOut in
+            guard let self, self.holdGen == gen, let held = self.heldInput else { return }
+            self.heldInput = nil
+            log(String(format: "clipboard: paste held %.0f ms%@", Double(nowNs() - t0) / 1e6, timedOut ? " (timed out)" : ""))
+            held.forEach { self.deliverInput($0) }
+        }
+        c.flushForPaste { DispatchQueue.main.async { release(false) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { release(true) }
+    }
+
+    /// Main.
+    func deliverInput(_ e: InputEvent) {
         guard connected else { return }
         if remoteLocked, e.kind == .key, e.down {
             let shortcut = CGEventFlags(rawValue: e.modifierFlags).intersection([.maskCommand, .maskControl]) != []

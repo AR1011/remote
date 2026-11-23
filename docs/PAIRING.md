@@ -83,6 +83,10 @@ client's record does not allow the host. Either user can change their own side u
    The hello's optional `clientKind` and the ack's `hostKind` carry each Mac's type (the `kind` of P5 and P6, and the
    TXT `k`). Each side stores it in the record as `peerKind` when it is known and differs, so pairs made before
    kinds learn it. A value a build doesn't know decodes as `unknown`.
+   The hello's optional `clipboard` says the client wants clipboard sync, and the ack's `clipboard` says the host
+   agrees (its Share clipboard is on). Only when both are true do the two sides exchange `clipboard` messages (type
+   25, [ARCHITECTURE.md](ARCHITECTURE.md#clipboard)); each side ignores them otherwise. Absent means false, so older
+   peers never get them, and the protocol version stays 4.
 5. **Revocation.** When a record goes, its permission turns off, or its key changes, the helper closes that peer's
    live session (the pair store posts `dev.remote.pairs-changed`). New connections then fail TLS with -9864, or get
    `notAllowed`.
@@ -111,6 +115,7 @@ prefers the one at an address the record already has.
 - **Keys:** in an ad-hoc signed build (the default `scripts/bundle.sh`), each 32-byte key is a file
   `keys/<peerDeviceID>`, mode 0600 in a 0700 directory. In a team-signed build they go in the login keychain
   (service `dev.remote.pair`, not synchronised). `REMOTE_PAIR_STORE=file|keychain` overrides the choice.
+- **Settings** the UI and the helper share (Share clipboard) are in `settings.json` in the state directory. Without the file Share clipboard is on. A file that can't be read or decoded turns it off.
 
 ## Threat model
 
@@ -122,6 +127,7 @@ prefers the one at an address the record already has.
 | Paired peer with "can control" off | TLS, then `notAllowed`; it can still unpair itself | The permission is checked after the proof |
 | Paired peer posing as another paired peer | Nothing | The proof is keyed by the claimed pair's key and bound to the connection |
 | Paired peer with "can control" on | Full control, by design; it can't kick out another peer's session (`busy`) | Policy |
+| Paired peer with "can control" on, with Share clipboard on both Macs | The host's clipboard while the host is unlocked, as it already sees the screens; never files or items marked concealed; it can put up to 32 MB of text or images on the host's clipboard | Clipboard sync; the host sends nothing while locked; the receiver checks sizes before allocating and writes only the synced types |
 | Revoked peer | Nothing; its live session closes within about a second | The store's change notification |
 | Unauthenticated peer on the LAN or tailnet | Which device IDs are paired with a host (TLS -9820 vs -9864 for `rr1:<id>`), and whether a window is open (also TXT `pr`) | TLS-PSK identity lookup; accepted, not fixed |
 | Any Mac whose code the user types, claiming a paired Mac's device ID | Nothing; the pairing is refused before P3 | Pairing never replaces a pair |
@@ -140,10 +146,16 @@ or click-to-photon latency.
 
 - `swift run pairing-selftest`: the exchange, wrong and burned codes, expiry, busy, impersonation, proof replay,
   revocation, forward secrecy, a hello without a device ID, refusing to replace a pair on either side, and Cancel and the
-  time limit aborting an exchange, in-process over loopback.
+  time limit aborting an exchange, in-process over loopback. It also tests the clipboard chunk codec and the
+  receiver's checks (order, cancel, stall, oversized counts and sizes, file URLs), what a copy sends (cap, concealed
+  and file copies, TIFF to PNG), and two syncs wired to each other, on named test pasteboards.
 - `scripts/e2e-pairing.sh` (and `--bundle`, after `DEV_TOOLS=1 scripts/bundle.sh`): two identities on one Mac, the
   helper in `--foreground` on port 7979, and the real CLI and session code paths, including a re-pair that is
-  refused and 8 idle connections from another address (::1) that don't lock out pairing or a session.
+  refused and 8 idle connections from another address (::1) that don't lock out pairing or a session. Its clipboard
+  case uses a named pasteboard per side (`REMOTE_PASTEBOARD`): text from the client and a 600 KB PNG from the host
+  arrive byte for byte, a locked host sends nothing, and `--no-clipboard` or Share clipboard off on the host means
+  no clipboard traffic.
 - **Not tested yet:** the Keychain backend (it needs a team-signed build); SMAppService registration on a real
   login; pairing and sessions between two real Macs, over Bonjour, a tailnet or a relayed path; the UI's pairing
-  sheets against a live helper (the helper's XPC `open-pairing` was only tested against a fake).
+  sheets against a live helper (the helper's XPC `open-pairing` was only tested against a fake); clipboard sync on the
+  general pasteboard, with the real "Paste from other apps" prompt.

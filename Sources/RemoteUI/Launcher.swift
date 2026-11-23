@@ -599,6 +599,7 @@ public final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if hz > 0 { args += ["--hz", "\(hz)"] }
         if m.cursor == .remote { args.append("--remote-cursor") }
         if m.showStats { args.append("--stats") }
+        if !ClipboardSetting.enabled { args.append("--no-clipboard") }   // Settings › This Mac › Share clipboard
         switch m.presenter {
         case "metal-sync": args += ["--presenter", "metal", "--present-sync", "1"]
         case "avsb": args += ["--presenter", "avsb"]

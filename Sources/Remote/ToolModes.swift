@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Shared
 import Pairing
 import HostServiceAPI
@@ -19,6 +19,10 @@ import HostServiceAPI
 //   Remote --pairs list                     this Mac's pair records (no keys), as JSON
 //   Remote --pairs me                       this Mac's device identity, as JSON
 //   Remote --pairs allow PEER_ID on|off     the "Can control this Mac" switch of one pair (dev tools)
+//   Remote --pb-write NAME TYPE FILE [TYPE FILE…]  put one item with these types on the named pasteboard NAME (dev
+//                                           tools; the clipboard tests, with REMOTE_PASTEBOARD=NAME on a session)
+//   Remote --pb-read NAME TYPE              that type's bytes of NAME's first item to stdout; exit 1 if it has none
+//   Remote --pb-release NAME                release the named pasteboard (end of a test)
 // "Dev tools": only in builds with REMOTE_DEV_TOOLS (debug builds, or DEV_TOOLS=1 scripts/bundle.sh). Release builds
 // refuse them, and print pairing windows and snapshots without the code.
 // The pair-store tools use the same store as the UI and the helper ($REMOTE_STATE_DIR); the helper sees changes
@@ -35,6 +39,9 @@ enum ToolMode {
         if let i = args.firstIndex(of: "--pair-cli") { pairCLI(Array(args[(i + 1)...])) }
         if let i = args.firstIndex(of: "--unpair-cli") { unpairCLI(Array(args[(i + 1)...])) }
         if let i = args.firstIndex(of: "--pairs") { pairsTool(Array(args[(i + 1)...])) }
+        for t in ["--pb-write", "--pb-read", "--pb-release"] {
+            if let i = args.firstIndex(of: t) { pasteboardTool(t, Array(args[(i + 1)...])) }
+        }
     }
 
     private static func out(_ s: String) { FileHandle.standardOutput.write((s + "\n").data(using: .utf8)!) }
@@ -171,6 +178,35 @@ enum ToolMode {
             do { try store.update(a[1]) { $0.peerMayControlMe = a[2] == "on" } } catch { fail("\(error)") }
             out(json(store.record(a[1])))
         default: fail("usage: --pairs list|me|allow PEER_ID on|off")
+        }
+        exit(0)
+    }
+
+    /// --pb-write / --pb-read / --pb-release: named pasteboards only, never the general one (the user's clipboard).
+    private static func pasteboardTool(_ tool: String, _ a: [String]) -> Never {
+        #if !REMOTE_DEV_TOOLS
+        devOnly(tool)
+        #endif
+        guard let name = a.first, !name.isEmpty, !name.hasPrefix("Apple CFPasteboard"), name != NSPasteboard.Name.general.rawValue
+        else { fail("usage: \(tool) NAME …, NAME a test pasteboard (not the general one)") }
+        let pb = NSPasteboard(name: NSPasteboard.Name(name))
+        switch tool {
+        case "--pb-write":
+            let pairs = Array(a.dropFirst())
+            guard !pairs.isEmpty, pairs.count % 2 == 0 else { fail("usage: --pb-write NAME TYPE FILE [TYPE FILE…]") }
+            let item = NSPasteboardItem()
+            for k in stride(from: 0, to: pairs.count, by: 2) {
+                guard let d = FileManager.default.contents(atPath: pairs[k + 1]) else { fail("cannot read \(pairs[k + 1])") }
+                item.setData(d, forType: NSPasteboard.PasteboardType(pairs[k]))
+            }
+            pb.clearContents()
+            guard pb.writeObjects([item]) else { fail("writing \(name) failed") }
+        case "--pb-read":
+            guard a.count == 2 else { fail("usage: --pb-read NAME TYPE") }
+            guard let d = pb.pasteboardItems?.first?.data(forType: NSPasteboard.PasteboardType(a[1])) else { exit(1) }
+            FileHandle.standardOutput.write(d)
+        default:
+            pb.releaseGlobally()
         }
         exit(0)
     }

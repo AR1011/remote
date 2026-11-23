@@ -1,7 +1,8 @@
 // swift-tools-version:6.0
 import PackageDescription
 // REMOTE_DEV_TOOLS: the test hooks (the helper logging pairing codes, SIGUSR1, RHOST_OPEN_PAIRING and
-// RHOST_PAIR_LIFETIME, `Remote --pair-cli` and `--pairs allow`, codes in `--host-service` output, $TAILSCALE_CLI).
+// RHOST_PAIR_LIFETIME, `Remote --pair-cli` and `--pairs allow`, codes in `--host-service` output, $TAILSCALE_CLI,
+// REMOTE_PASTEBOARD and `Remote --pb-…`, RHOST_TEST_LOCKED_FILE).
 // On in debug builds; release builds have them only with DEV_TOOLS=1 scripts/bundle.sh (for e2e-pairing.sh --bundle).
 let v5: [SwiftSetting] = [.swiftLanguageMode(.v5), .define("REMOTE_DEV_TOOLS", .when(configuration: .debug))]
 let package = Package(
@@ -26,7 +27,7 @@ let package = Package(
                           path: "Sources/Remote", swiftSettings: v5),
         .executableTarget(name: "render-screenshots", dependencies: ["RemoteUI"],
                           path: "scripts/render-screenshots", exclude: ["render.sh"], swiftSettings: v5),
-        .executableTarget(name: "pairing-selftest", dependencies: ["Shared", "Pairing"],
+        .executableTarget(name: "pairing-selftest", dependencies: ["Shared", "Pairing", "HostServiceAPI"],
                           path: "Tests/pairing-selftest", swiftSettings: v5),
         .executableTarget(name: "discovery-selftest", dependencies: ["Shared", "Pairing", "Discovery"],
                           path: "Tests/discovery-selftest", swiftSettings: v5),

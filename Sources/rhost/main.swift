@@ -105,6 +105,9 @@ final class Session {
     var lastHeardNs = nowNs()
     /// hostQueue. The client's pathInfo: wan and its min RTT feed unackedLimit.
     var path: PathInfo?
+    /// Clipboard sync, when the hello asked for it and "Share clipboard" is on here (nil otherwise: clipboard
+    /// messages are ignored). Started just before the helloAck; it reads nothing while the host is locked.
+    let clipboard: ClipboardSync?
 
     /// Takes over an admitted connection, whose first message was this hello.
     init(_ p: PendingConn, hello h: Hello, record: PairRecord, name: String) {
@@ -115,6 +118,15 @@ final class Session {
         if let k = h.clientKind, k != .unknown { kind = k }
         info = HostSessionInfo(peerDeviceID: record.peerDeviceID, peerName: name, address: p.host, displays: h.displays,
                                codec: h.codec, bitrateMbps: h.bitrateMbps, since: Date(), peerKind: kind)
+        let shareHere = ClipboardSetting.enabled
+        if h.clipboard == true && shareHere {
+            let c = p.msg
+            clipboard = ClipboardSync(side: "host", send: { [weak c] d in c?.send(.clipboard, d) }, writeQueue: .main,
+                                      mayRead: { !Session.screenLocked(unknownIsLocked: true) })
+        } else {
+            clipboard = nil
+            log("clipboard: off for this session (" + (h.clipboard == true ? "Share clipboard is off here" : "the client didn't ask") + ")")
+        }
         hostQueue.async {
             p.attach(onMessage: { [weak self] t, d in self?.onMessage(t, d) },
                      onClose: { [weak self] why in
@@ -139,6 +151,12 @@ final class Session {
     func onMessage(_ t: MsgType, _ d: Data) {
         lastHeardNs = nowNs()
         switch t {
+        case .clipboard:
+            // Written on main, like input below, so a paste that arrives after it sees it.
+            if let c = clipboard { c.receive(d) } else if !ignoredClipboard {
+                ignoredClipboard = true
+                log("clipboard: ignored a clipboard message (sync not agreed for this session)")
+            }
         case .input:
             if let e = InputEvent.decode(d) {
                 if e.kind == .key && e.down && lastStatus?.locked == true { lockedKeys += 1 }
@@ -171,6 +189,8 @@ final class Session {
 
     /// hostQueue.
     var bitrateMbps = 0
+    var displayCount = 1
+    var ignoredClipboard = false
 
     /// hostQueue. ~50ms of video at the target bitrate, at least 250KB so a keyframe can be in flight; on a WAN path
     /// also 1.5 x bitrate x min RTT (250 KB at 200 ms RTT would cap the stream at ~10 Mbps). On a LAN that term is 0.
@@ -179,6 +199,8 @@ final class Session {
         let wanTerm = path.map { $0.wan ? Int(bytesPerSec * $0.rttMs / 1000 * 1.5) : 0 } ?? 0
         let limit = max(250_000, bitrateMbps * 1_000_000 / 8 / 20, wanTerm)
         ackLock.lock(); unackedLimit = limit; ackLock.unlock()
+        // Until the first pathInfo (2 s) the path is unknown: no 20 Mbps floor.
+        clipboard?.setRate(sessionMbps: bitrateMbps * displayCount, wanOrRelayed: path.map { $0.wan || $0.relayed } ?? true)
     }
 
     func setup(_ h: Hello) {
@@ -236,7 +258,7 @@ final class Session {
         // Same value as before pathInfo existed: max(250 KB, ~50 ms of video); see updateUnackedLimit.
         let limit0 = max(250_000, h.bitrateMbps * 1_000_000 / 8 / 20)
         ackLock.lock(); unackedLimit = limit0; ackLock.unlock()
-        hostQueue.async { self.bitrateMbps = h.bitrateMbps; self.updateUnackedLimit() }
+        hostQueue.async { self.bitrateMbps = h.bitrateMbps; self.displayCount = max(1, h.displays.count); self.updateUnackedLimit() }
         injector.displayBounds = { [weak self] i in
             guard let self, i < self.displays.count else { return nil }
             return self.displays[i].bounds
@@ -244,8 +266,10 @@ final class Session {
         if !opts.synthetic && !InputInjector.checkTrusted(prompt: true) {
             log("WARNING: no Accessibility permission; input will be ignored")
         }
+        // Before the ack: the client may send its clipboard as soon as it has it.
+        clipboard?.start()
         conn.sendJSON(.helloAck, HelloAck(displays: infos, codec: h.codec, source: opts.synthetic ? "synthetic" : "screen",
-                                          hostKind: MacKind.current))
+                                          hostKind: MacKind.current, clipboard: clipboard != nil))
         // Give the window server a moment to configure the new (or just un-mirrored) displays before capturing.
         let begin: (@escaping () -> Void) -> Void = opts.synthetic ? { $0() } : { DisplayPool.whenReady($0) }
         begin {
@@ -290,8 +314,13 @@ final class Session {
     /// Main only. The session-start gather was skipped because the screen was locked.
     var gatherAfterUnlock = false
 
-    static func screenLocked() -> Bool {
-        let d = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+    /// `unknownIsLocked`: what no session dictionary means. The clipboard passes true, so it reads nothing then.
+    static func screenLocked(unknownIsLocked: Bool = false) -> Bool {
+        #if REMOTE_DEV_TOOLS
+        // Test hook (scripts/e2e-pairing.sh): RHOST_TEST_LOCKED_FILE=<path>, locked while that file exists.
+        if let f = hostEnv["RHOST_TEST_LOCKED_FILE"], !f.isEmpty { return FileManager.default.fileExists(atPath: f) }
+        #endif
+        guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return unknownIsLocked }
         return (d["CGSSessionScreenIsLocked"] as? Bool) ?? ((d["CGSSessionScreenIsLocked"] as? Int) ?? 0 != 0)
     }
 
@@ -301,6 +330,8 @@ final class Session {
         guard s != lastStatus else { return }
         lastStatus = s
         log("status: locked=\(locked)" + (locked ? "" : " (keys typed while locked: \(lockedKeys))"))
+        // A copy made during the lock is never sent, even one no clipboard poll saw; locking stops a transfer.
+        clipboard?.resync(locked: locked)
         if locked { lockedKeys = 0 } else {
             DispatchQueue.main.async {
                 guard self.gatherAfterUnlock, !self.ended, !WindowGather.sessionDisplays.isEmpty else { return }
@@ -355,6 +386,7 @@ final class Session {
         statsTimer?.cancel()
         statusTimer?.cancel()
         cursorWatcher?.stop(); cursorWatcher = nil
+        clipboard?.stop()
         TestTextEdit.close()
         sources.forEach { $0.stop() }
         injector.releaseAll()

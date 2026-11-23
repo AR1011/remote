@@ -871,6 +871,8 @@ await run("a hello without a device ID or proof is refused, even over a paired T
     }
 }
 
+await clipboardCases()   // ClipboardTests.swift
+
 H.stop()
 try? FileManager.default.removeItem(at: root)
 

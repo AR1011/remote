@@ -132,6 +132,49 @@ public enum HostPaths {
     public static let agentPlistName = "dev.remote.host.plist"
 }
 
+/// This Mac's "Share clipboard" setting (Settings › This Mac), on by default. One setting for both roles: as a client
+/// it decides Hello.clipboard (the launcher passes `--no-clipboard` when it is off), as a host HelloAck.clipboard.
+/// Kept in settings.json in the state directory, which the UI and the helper share as they share the pair store, so
+/// the helper reads it at each hello: no XPC, and it works under `rhost --foreground` and while the UI is closed.
+/// Turning it off applies to new sessions. It fails closed: no settings.json means on, but one that can't be read or
+/// decoded means off.
+public enum ClipboardSetting {
+    struct File: Codable { var shareClipboard: Bool? }
+    static var url: URL { HostPaths.file("settings.json") }
+
+    public static var enabled: Bool { read(at: url) }
+
+    /// Saves the setting; throws when it couldn't be written (the UI then shows what is in effect).
+    public static func setEnabled(_ on: Bool) throws { try write(on, at: url) }
+
+    private static let badFileLogged = OnceFlag()
+
+    public static func read(at u: URL) -> Bool {
+        do {
+            return try JSONDecoder().decode(File.self, from: Data(contentsOf: u)).shareClipboard ?? true
+        } catch let e as CocoaError where e.code == .fileReadNoSuchFile {
+            return true
+        } catch {
+            if badFileLogged.first() { log("clipboard: \(u.lastPathComponent) can't be read or decoded, so Share clipboard is off") }
+            return false
+        }
+    }
+
+    /// Keeps the file's other keys when it decodes; a file that doesn't is replaced.
+    public static func write(_ on: Bool, at u: URL) throws {
+        var f = (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(File.self, from: $0) } ?? File()
+        f.shareClipboard = on
+        try JSONEncoder().encode(f).write(to: u, options: .atomic)
+    }
+}
+
+/// True the first time `first()` is called, then false (any thread).
+final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func first() -> Bool { lock.lock(); defer { lock.unlock() }; let f = !done; done = true; return f }
+}
+
 /// The path report a session writes to its log every 2 s on a non-LAN path (once on a LAN), for the UI: the RTT
 /// badge, "Slow path (RTT 140 ms)" and "Relayed via DERP". One line: `session-path: {"rttMs":…,"relayed":…,"wan":…}`.
 public enum SessionPathReport {

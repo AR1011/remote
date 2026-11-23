@@ -2,11 +2,13 @@ import SwiftUI
 import HostServiceAPI
 import Pairing
 
-/// Settings › This Mac: the hosting switch, the permissions it needs, and the port.
+/// Settings › This Mac: the hosting switch, the permissions it needs, the port, and "Share clipboard".
 public struct HostingSettingsView: View {
     @ObservedObject var hosting: HostingModel
     let me: DeviceIdentity
     @State private var confirmOff = false
+    @State private var shareClipboard = ClipboardSetting.enabled
+    @State private var clipboardSaveFailed = false
 
     public init(hosting: HostingModel, me: DeviceIdentity) { self.hosting = hosting; self.me = me }
 
@@ -84,6 +86,27 @@ public struct HostingSettingsView: View {
                               action: { hosting.openPrivacyPane(.accessibility) })
             } header: {
                 Text("Remote")
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { shareClipboard }, set: { on in
+                    do { try ClipboardSetting.setEnabled(on); clipboardSaveFailed = false } catch { clipboardSaveFailed = true }
+                    shareClipboard = ClipboardSetting.enabled   // what is in effect: the old value when the save failed
+                })) {
+                    Text("Share clipboard")
+                    Text("Copy on one Mac and paste on the other during a session")
+                }
+            } header: {
+                Text("Clipboard")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if clipboardSaveFailed {
+                        Text("Couldn't save the setting. It is still \(shareClipboard ? "on" : "off").")
+                            .font(.caption).foregroundStyle(.red)
+                    }
+                    Text("While a session runs, text and images you copy on one Mac can be pasted on the other. Both Macs must have this on. It applies to the next session. macOS may ask on each Mac whether Remote, or Remote Host on the Mac being controlled, may paste from other apps. Allow it, or set it to Always Allow in System Settings, Privacy & Security, Paste from Other Apps.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
 
             Section("Network") {

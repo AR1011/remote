@@ -40,6 +40,12 @@ HSTARTS=0
 export REMOTE_PAIR_STORE=file RHOST_BONJOUR=0
 [ "${E2E_TAILSCALE:-0}" = 1 ] || export TAILSCALE_CLI=/nonexistent   # no tailnet addresses in P6: same result every run
 unset REMOTE_TLS_FS RHOST_OPEN_PAIRING RHOST_PAIR_LIFETIME
+# Clipboard sync is on by default: every session and the host use named test pasteboards (REMOTE_PASTEBOARD, a dev
+# tools hook), never the general one, so the user's clipboard is neither read nor changed. RHOST_TEST_LOCKED_FILE
+# stands in for the lock screen (locked while the file exists), so this Mac's own lock state doesn't matter.
+PB_H=remote-e2e-host-$$; PB_C=remote-e2e-client-$$; LOCKED=$W/host-locked
+export REMOTE_PASTEBOARD=$PB_C
+rm -f "$LOCKED"
 FAILS=0; HPID=; CPIDS=()
 echo "e2e: $MODE binaries, port $PORT, work dir $W"
 
@@ -52,6 +58,7 @@ wait_for() { local n=$(( $1 * 5 )); shift; local i; for ((i = 0; i < n; i++)); d
 cleanup() {
   for p in ${CPIDS[@]+"${CPIDS[@]}"}; do kill "$p" 2>/dev/null; done
   [ -n "$HPID" ] && kill "$HPID" 2>/dev/null && wait "$HPID" 2>/dev/null
+  "$REMOTE" --pb-release "$PB_H" 2>/dev/null; "$REMOTE" --pb-release "$PB_C" 2>/dev/null
 }
 trap cleanup EXIT
 
@@ -59,7 +66,7 @@ trap cleanup EXIT
 # SIGUSR1 opens a new pairing window.
 start_host() { # extra env assignments...
   HSTARTS=$((HSTARTS + 1)); HLOG=$L/host-$HSTARTS.log; : >"$HLOG"
-  env REMOTE_STATE_DIR="$H" RHOST_DEV_PAIRCODE=1 "$@" "$RHOST" --foreground --synthetic --port "$PORT" >>"$HLOG" 2>&1 &
+  env REMOTE_STATE_DIR="$H" RHOST_DEV_PAIRCODE=1 REMOTE_PASTEBOARD="$PB_H" RHOST_TEST_LOCKED_FILE="$LOCKED" "$@" "$RHOST" --foreground --synthetic --port "$PORT" >>"$HLOG" 2>&1 &
   HPID=$!
   wait_for 15 grep -qE "relay: port $PORT|listener rebuilt|listener: ready" "$HLOG" || { bad "host did not start"; tail -20 "$HLOG"; exit 1; }
   # The relay line is logged before the inner listener is ready on some runs; give the listener a moment.
@@ -226,6 +233,58 @@ wait_for 15 frames B3 && ok "B3 (same Mac) replaced B1 and streams" || bad "B3 n
 expect_exit B3 0 15
 env REMOTE_STATE_DIR="$H" "$REMOTE" --unpair-cli "$(env REMOTE_STATE_DIR="$C2" "$REMOTE" --pairs me 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["deviceID"])')" >/dev/null 2>&1
 check "second client's pairing removed on the host" [ "$(nrecs "$H")" = 1 ]
+
+echo "--- 2c. clipboard: text client to host, PNG host to client, nothing while locked, --no-clipboard, host off"
+# pb_is NAME TYPE FILE: the named pasteboard's first item has TYPE with exactly FILE's bytes.
+pb_is() { "$REMOTE" --pb-read "$1" "$2" 2>/dev/null | cmp -s - "$3"; }
+pbw() { "$REMOTE" --pb-write "$@" 2>>"$L/tools.log"; }
+hn() { grep -c -- "$1" "$HLOG"; }
+printf 'e2e clipboard text %s' "$RANDOM" >"$L/clip1.txt"; printf 'e2e clipboard text two %s' "$RANDOM" >"$L/clip2.txt"
+head -c 600000 /dev/urandom >"$L/clip1.png"; head -c 300 /dev/urandom >"$L/clip2.png"; head -c 300 /dev/urandom >"$L/clip3.png"
+pbw "$PB_C" public.utf8-plain-text "$L/clip2.txt"   # on the client before the session: must not be sent
+hs0=$(hn "clipboard: sending"); hr0=$(hn "clipboard: received")
+session K1 -- --pair "$HID" --duration 20
+wait_for 15 frames K1 && ok "K1 frames" || bad "K1 no frames"
+both_on() { grep -q "clipboard: sync on (client" "$L/K1.log" && grep -q "clipboard: sync on (host" "$HLOG"; }
+check "both sides run clipboard sync" wait_for 3 both_on
+/bin/sleep 0.8
+check "the clipboard from before the session was not sent" [ "$(hn "clipboard: received")" = "$hr0" ]
+pbw "$PB_C" public.utf8-plain-text "$L/clip1.txt"
+check "text copied on the client is on the host's pasteboard" wait_for 5 pb_is "$PB_H" public.utf8-plain-text "$L/clip1.txt"
+pbw "$PB_H" public.png "$L/clip1.png"
+check "a 600 KB PNG copied on the host is on the client's pasteboard, byte for byte" wait_for 10 pb_is "$PB_C" public.png "$L/clip1.png"
+check "host sent it in 3 paced chunks" grep -q "clipboard: sending public.png .* in 3 chunks" "$HLOG"
+/bin/sleep 1
+check "no echo: the host sent once ($(( $(hn "clipboard: sending") - hs0 ))), the client once ($(grep -c "clipboard: sending" "$L/K1.log"))" \
+  [ "$(( $(hn "clipboard: sending") - hs0 ))" = 1 -a "$(grep -c "clipboard: sending" "$L/K1.log")" = 1 ]
+nl=$(hn "status: locked=true"); nu=$(hn "status: locked=false")
+touch "$LOCKED"
+grows "status: locked=true" "$nl" 3 || bad "host didn't report locked"
+pbw "$PB_H" public.png "$L/clip2.png"
+/bin/sleep 1.2
+rm -f "$LOCKED"
+grows "status: locked=false" "$nu" 3 || bad "host didn't report unlocked"
+/bin/sleep 1.2
+check "a copy on the locked host was not sent, then or after unlocking" pb_is "$PB_C" public.png "$L/clip1.png"
+check "host: a change while locked is not sent" grep -q "clipboard: a change while locked is not sent" "$HLOG"
+expect_exit K1 0 25
+hs0=$(hn "clipboard: sending"); hr0=$(hn "clipboard: received\|clipboard: ignored")
+session K2 -- --pair "$HID" --duration 6 --no-clipboard
+wait_for 15 frames K2 && ok "K2 (--no-clipboard) frames" || bad "K2 no frames"
+pbw "$PB_C" public.utf8-plain-text "$L/clip2.txt"; pbw "$PB_H" public.png "$L/clip3.png"
+/bin/sleep 1.5
+check "host: off for the session (the client didn't ask)" grep -q "clipboard: off for this session (the client didn't ask)" "$HLOG"
+check "--no-clipboard: no clipboard traffic either way" [ "$(hn "clipboard: sending")" = "$hs0" -a "$(hn "clipboard: received\|clipboard: ignored")" = "$hr0" \
+  -a -z "$(grep "clipboard: sync on\|clipboard: received\|clipboard: ignored" "$L/K2.log")" ]
+kept() { pb_is "$PB_H" public.png "$L/clip3.png" && pb_is "$PB_C" public.utf8-plain-text "$L/clip2.txt"; }
+check "--no-clipboard: both pasteboards kept their own copy" kept
+expect_exit K2 0 15
+printf '{"shareClipboard":false}' >"$H/settings.json"
+session K3 -- --pair "$HID" --duration 3
+expect_exit K3 0 15
+check "Share clipboard off on the host: the client is told no" grep -q "clipboard: off for this session (the host doesn't share its clipboard)" "$L/K3.log"
+check "host: off for the session (Share clipboard is off here)" grep -q "clipboard: off for this session (Share clipboard is off here)" "$HLOG"
+rm -f "$H/settings.json"
 
 echo "--- 3. wrong code, then the burned code (from a Mac that isn't paired yet)"
 code2=$(open_pairing)
