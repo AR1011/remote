@@ -22,6 +22,9 @@ public enum MsgType: UInt8 {
     case pathInfo = 24      // client -> host: JSON PathInfo, every 2 s
     case clipboard = 25     // both ways, only when Hello.clipboard and HelloAck.clipboard are both true: one chunk of a
                             // clipboard transfer (Clipboard.swift). Older peers drop unknown types.
+    case end = 26           // host -> client: empty. The host ended the session (the same Mac replaced it, a revoke,
+                            // Disconnect on the host); the client closes as on eof. MsgConn.closeGracefully sends it
+                            // and waits for that close; an older client drops it and the host closes after 2 s.
 }
 
 /// 4: pairing (Hello.deviceID/proof/clientKind, pairSetup, unpair, helloReject, pathInfo). HelloAck.hostKind and

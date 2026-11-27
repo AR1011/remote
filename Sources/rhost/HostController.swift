@@ -374,7 +374,7 @@ final class HostController {
                 hostQueue.async { self.reject(p, .busy) }
                 return
             }
-            cur.conn.close("replaced by the same peer")
+            cur.conn.closeGracefully("replaced by the same peer")
             cur.teardown()
         }
         let suite = PairTLS.negotiatedSuite(p.msg.conn).map { String(format: "0x%04X", $0) } ?? "?"
@@ -396,7 +396,7 @@ final class HostController {
         guard let why else { return }
         log("closing the session of \(s.peerName): \(why)")
         lastEvent = "Ended the session of \(s.peerName): \(why)"
-        s.conn.close(why)
+        s.conn.closeGracefully(why)
         s.teardown()
     }
 
@@ -547,7 +547,7 @@ final class HostController {
     func disconnectSession() {
         guard let s = current else { return }
         log("disconnect requested by the UI")
-        s.conn.close("disconnected on the host")
+        s.conn.closeGracefully("disconnected on the host")
         s.teardown()
     }
 

@@ -35,6 +35,8 @@ public final class MsgConn {
     /// Frames before authentication are at most this long (docs/PAIRING.md, "Sessions").
     public static let preAuthLimit = 64 << 10
     private var closed = false
+    /// Set by closeGracefully: the reason close() reports when the connection finally ends.
+    private var finishing: (CloseReason, String)?
     private let flightLock = NSLock()
     private var _inFlight = 0
     private var _sent = 0, _received = 0
@@ -115,9 +117,26 @@ public final class MsgConn {
 
     public func close(_ why: String) { close(.local(why), why) }
 
+    /// Host: ends a live session so the client sees the end of the stream, not an error. It stops delivering
+    /// messages, sends `end` (the client closes on it), keeps reading and dropping what the client still sends until
+    /// the client has closed, then cancels; after `timeout` (an older client ignores `end`) it cancels anyway. A plain
+    /// close() while the client's bytes sit unread here makes the kernel answer with a reset, which the client
+    /// reports as "connection reset by peer". (A TCP half-close would do instead of `end`, but Network.framework
+    /// doesn't send one on these TLS connections.)
+    public func closeGracefully(_ why: String, timeout: TimeInterval = 2) {
+        queue.async { [self] in
+            guard !closed, finishing == nil else { return }
+            finishing = (.local(why), why)
+            onMessage = nil
+            send(.end, Data())
+            queue.asyncAfter(deadline: .now() + timeout) { [self] in close(.local(why), why) }
+        }
+    }
+
     public func close(_ reason: CloseReason, _ why: String) {
         guard !closed else { return }
         closed = true
+        let (reason, why) = finishing ?? (reason, why)
         conn.cancel()
         onCloseReason?(reason)
         onClose?(why)
@@ -151,6 +170,11 @@ public final class MsgConn {
                 let body = data.subdata(in: (data.startIndex + 1)..<data.endIndex)
                 let r = (try? JSONDecoder().decode(HelloRejectMsg.self, from: body))?.reason ?? .badProof
                 self.close(.rejected(r), "rejected by host: \(r.rawValue)")
+                return
+            }
+            if t == MsgType.end.rawValue {
+                // The host ended the session and waits for us to close (closeGracefully): the same as its eof.
+                self.close(.eof, "eof")
                 return
             }
             if let type = MsgType(rawValue: t) {
