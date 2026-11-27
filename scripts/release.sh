@@ -212,7 +212,7 @@ PREV=$(git describe --tags --abbrev=0 2>/dev/null || true)
 NOTES=$OUT/notes.md
 {
   echo "**Install:** open \`$NAME.dmg\` and drag Remote to Applications, on both Macs. Requires macOS 14 or later."
-  echo "See [docs/USAGE.md](docs/USAGE.md) to set up the host and the client. \`$NAME.zip\` holds the same app."
+  echo "See [docs/USAGE.md](https://github.com/$REPO/blob/$TAG/docs/USAGE.md) to set up the host and the client. \`$NAME.zip\` holds the same app."
   echo
   echo "Signed with a Developer ID and notarized by Apple."
   echo
