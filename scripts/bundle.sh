@@ -8,9 +8,12 @@
 # signs with the hardened runtime, a timestamp and the default DR (which includes the team).
 # DEV_TOOLS=1: compile in the test hooks (REMOTE_DEV_TOOLS: the helper logging pairing codes, SIGUSR1, --pair-cli, …),
 # for scripts/e2e-pairing.sh --bundle. Never ship such a build.
+# VERSION, BUILD: CFBundleShortVersionString and CFBundleVersion, default 0.2 and 2. scripts/release.sh sets both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SIGN_ID=${SIGN_ID:--}
+VERSION=${VERSION:-0.2}
+BUILD=${BUILD:-2}
 blog=$(mktemp -t remote-bundle); trap 'rm -f "$blog"' EXIT
 DEV=()
 [ "${DEV_TOOLS:-0}" = 1 ] && DEV=(-Xswiftc -DREMOTE_DEV_TOOLS) && echo "bundle.sh: DEV_TOOLS=1: test hooks compiled in; don't ship this build" >&2
@@ -24,9 +27,24 @@ grep -E "warning: |Build" "$blog" | grep -v "^warning: " | tail -5 || true
 APP=build/Remote.app
 HOST="$APP/Contents/Library/LoginItems/Remote Host.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$HOST/Contents/MacOS" "$APP/Contents/Library/LaunchAgents"
+mkdir -p "$APP/Contents/MacOS" "$HOST/Contents/MacOS" "$APP/Contents/Library/LaunchAgents" \
+  "$APP/Contents/Resources" "$HOST/Contents/Resources"
 cp .build/release/Remote "$APP/Contents/MacOS/Remote"
 cp .build/release/rhost "$HOST/Contents/MacOS/rhost"
+
+# The app icon, drawn by scripts/app-icon.swift; redrawn only when that script changes. The helper gets it too, for
+# System Settings' Login Items list.
+ICNS=build/AppIcon.icns
+if [ ! -f "$ICNS" ] || [ scripts/app-icon.swift -nt "$ICNS" ]; then
+  iconset=$(mktemp -d -t remote-icon)/AppIcon.iconset
+  swift scripts/app-icon.swift "$iconset"
+  mkdir -p build
+  iconutil -c icns "$iconset" -o "$ICNS"
+  rm -rf "$(dirname "$iconset")"
+fi
+cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"
+cp "$ICNS" "$HOST/Contents/Resources/AppIcon.icns"
+ICON_KEYS="<key>CFBundleIconFile</key><string>AppIcon</string>"
 
 info() { # plist name exe bundleid lsuielement extra-keys
   cat > "$1" <<PL
@@ -38,8 +56,8 @@ info() { # plist name exe bundleid lsuielement extra-keys
 <key>CFBundleDisplayName</key><string>$2</string>
 <key>CFBundleExecutable</key><string>$3</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><$5/>
 <key>NSHighResolutionCapable</key><true/>
@@ -49,8 +67,8 @@ $6
 </dict></plist>
 PL
 }
-info "$APP/Contents/Info.plist" Remote Remote dev.remote.rclient false ""
-info "$HOST/Contents/Info.plist" "Remote Host" rhost dev.remote.rhost true "<key>LSBackgroundOnly</key><true/>"
+info "$APP/Contents/Info.plist" Remote Remote dev.remote.rclient false "$ICON_KEYS"
+info "$HOST/Contents/Info.plist" "Remote Host" rhost dev.remote.rhost true "$ICON_KEYS<key>LSBackgroundOnly</key><true/>"
 
 # The SMAppService agent (SMAppService.agent(plistName: "dev.remote.host.plist")). BundleProgram is relative to
 # Remote.app. No log paths: the plist can't name the user's home, so rhost logs to ~/Library/Logs/Remote Host.log.

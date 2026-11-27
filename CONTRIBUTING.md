@@ -32,6 +32,15 @@ reports per-stage latency; both are described in [docs/USAGE.md](docs/USAGE.md#t
 Macs, which macOS versions and which network (Wi-Fi or wired) you tested on, and compare against `main` on the same
 setup.
 
+## Releases
+
+Maintainers release with `scripts/release.sh <version>` from a clean checkout at `origin/main`. It needs a
+Developer ID Application certificate and a notarytool profile (`xcrun notarytool store-credentials remote-notary`).
+The script builds and signs `Remote.app`, notarizes and staples it, wraps it in a disk image with the
+drag-to-Applications window, notarizes that too, checks both with Gatekeeper, and asks before it tags `v<version>`
+and creates the GitHub release. `--dry-run` builds and signs the disk image without notarizing or publishing, to check
+the window; `--no-publish` stops before tagging.
+
 ## Style
 
 - Keep changes small and focused; one topic per pull request.

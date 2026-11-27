@@ -357,7 +357,6 @@ public final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     public func applicationDidFinishLaunching(_ n: Notification) {
         guard claimSingleInstance() else { exit(0) }
         model = LauncherModel(services: .fromEnvironment())
-        NSApp.applicationIconImage = AppIcon.make()
         let root = LauncherView(model: model, hosting: model.hosting, directory: model.directory,
                                 connect: { [weak self] in self?.start() },
                                 actions: windowActions())
@@ -457,7 +456,6 @@ public final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func showWindow() {
         NSApp.setActivationPolicy(.regular)
-        NSApp.applicationIconImage = AppIcon.make()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         model.hosting.refreshRemoteAccessibility()
@@ -1206,27 +1204,3 @@ struct Keycap: View {
     }
 }
 
-/// Dock icon drawn at runtime, so the bundle needs no .icns: graphite tile with two displays.
-enum AppIcon {
-    static func make() -> NSImage {
-        NSImage(size: NSSize(width: 512, height: 512), flipped: false) { r in
-            let tile = r.insetBy(dx: 50, dy: 50)
-            let path = NSBezierPath(roundedRect: tile, xRadius: 92, yRadius: 92)
-            NSGraphicsContext.current?.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
-            shadow.shadowBlurRadius = 14
-            shadow.shadowOffset = NSSize(width: 0, height: -6)
-            shadow.set()
-            NSGradient(colors: [NSColor(white: 0.30, alpha: 1), NSColor(white: 0.14, alpha: 1)])!.draw(in: path, angle: -90)
-            NSGraphicsContext.current?.restoreGraphicsState()
-            let cfg = NSImage.SymbolConfiguration(pointSize: 190, weight: .regular)
-                .applying(.init(paletteColors: [.white]))
-            if let sym = NSImage(systemSymbolName: "display.2", accessibilityDescription: nil)?.withSymbolConfiguration(cfg) {
-                let s = sym.size
-                sym.draw(in: NSRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height))
-            }
-            return true
-        }
-    }
-}
