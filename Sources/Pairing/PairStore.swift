@@ -184,8 +184,13 @@ struct FileKeyVault: KeyVault {
 
 /// Login-keychain generic passwords (team-signed builds only, see Storage). Not exercised by the selftest: ad-hoc
 /// builds can't read their own items back after a rebuild (new cdhash, -25293).
+/// Remote and Remote Host are two apps to the keychain, and an item's access list names the app that made it, so the
+/// other one would get a keychain prompt (the helper, a background app, would block on it). Items are therefore made
+/// with an access list that trusts both bundles (by their designated requirements, so updates keep access). An item
+/// made before that (no `sharedMarker` description) is made again with that list the first time it is read.
 struct KeychainKeyVault: KeyVault {
     static let service = "dev.remote.pair"
+    static let sharedMarker = "Remote and Remote Host"
     private func base(_ peerID: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Self.service,
@@ -195,29 +200,95 @@ struct KeychainKeyVault: KeyVault {
     func get(_ peerID: String) throws -> SymmetricKey {
         var q = base(peerID)
         q[kSecReturnData as String] = true
+        q[kSecReturnAttributes as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
         let st = SecItemCopyMatching(q as CFDictionary, &out)
         if st == errSecItemNotFound { throw PairStoreError.notFound }
-        guard st == errSecSuccess, let d = out as? Data else { throw PairStoreError.keychain(st) }
+        guard st == errSecSuccess, let item = out as? [String: Any], let d = item[kSecValueData as String] as? Data else {
+            throw PairStoreError.keychain(st)
+        }
         guard d.count == 32 else { throw PairStoreError.io("keychain item for a peer has the wrong size") }
-        return SymmetricKey(data: d)
+        let key = SymmetricKey(data: d)
+        if item[kSecAttrDescription as String] as? String != Self.sharedMarker {
+            let label = item[kSecAttrLabel as String] as? String ?? "Remote pairing"
+            share(peerID, key, label: label)
+        }
+        return key
     }
+
+    /// Makes an older item again with the shared access list, after a successful read (so this app may use it). If
+    /// the shared item can't be added, the item is added again as before, so a failure here doesn't lose the key.
+    private func share(_ peerID: String, _ key: SymmetricKey, label: String) {
+        guard let access = Self.sharedAccess() else { return }
+        let st = SecItemDelete(base(peerID) as CFDictionary)
+        guard st == errSecSuccess else { log("pair store: cannot replace an older keychain item (\(st))"); return }
+        do { try add(peerID, key, label: label, access: access) }
+        catch {
+            log("pair store: cannot add the shared keychain item (\(error)); adding it as before")
+            try? add(peerID, key, label: label, access: nil)
+            return
+        }
+        log("pair store: the keychain item for \(peerID) is now shared by Remote and Remote Host")
+    }
+
     func set(_ peerID: String, _ key: SymmetricKey, label: String) throws {
-        let data = key.withUnsafeBytes { Data($0) }
-        let upd = SecItemUpdate(base(peerID) as CFDictionary,
-                                [kSecValueData as String: data, kSecAttrLabel as String: label] as CFDictionary)
-        if upd == errSecSuccess { return }
-        guard upd == errSecItemNotFound else { throw PairStoreError.keychain(upd) }
+        // Delete, then add: an update would keep an older item's access list.
+        let st = SecItemDelete(base(peerID) as CFDictionary)
+        guard st == errSecSuccess || st == errSecItemNotFound else { throw PairStoreError.keychain(st) }
+        let access = Self.sharedAccess()
+        do { try add(peerID, key, label: label, access: access) }
+        catch where access != nil { try add(peerID, key, label: label, access: nil) }
+    }
+
+    private func add(_ peerID: String, _ key: SymmetricKey, label: String, access: SecAccess?) throws {
         var q = base(peerID)
-        q[kSecValueData as String] = data
+        q[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
         q[kSecAttrLabel as String] = label
+        if let access {
+            q[kSecAttrAccess as String] = access
+            q[kSecAttrDescription as String] = Self.sharedMarker
+        }
         let st = SecItemAdd(q as CFDictionary, nil)
         guard st == errSecSuccess else { throw PairStoreError.keychain(st) }
     }
+
     func delete(_ peerID: String) throws {
         let st = SecItemDelete(base(peerID) as CFDictionary)
         guard st == errSecSuccess || st == errSecItemNotFound else { throw PairStoreError.keychain(st) }
+    }
+
+    /// An access list trusting Remote.app and its Remote Host.app, found from this process's bundle (either one).
+    /// nil outside that layout (swift run, tests), and then items get the default list (this app only).
+    static func sharedAccess() -> SecAccess? {
+        guard let (app, helper) = bundlePair() else { return nil }
+        var apps: [SecTrustedApplication] = []
+        for p in [app, helper] {
+            var t: SecTrustedApplication?
+            guard SecTrustedApplicationCreateFromPath(p, &t) == errSecSuccess, let t else { return nil }
+            apps.append(t)
+        }
+        var access: SecAccess?
+        guard SecAccessCreate("Remote pairing key" as CFString, apps as CFArray, &access) == errSecSuccess else { return nil }
+        return access
+    }
+
+    /// (Remote.app, Remote Host.app) paths, from either bundle.
+    static func bundlePair() -> (String, String)? {
+        let me = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let helperRel = "Contents/Library/LoginItems/Remote Host.app"
+        let app: URL
+        if me.lastPathComponent == "Remote Host.app" {
+            app = me.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        } else if me.pathExtension == "app" {
+            app = me
+        } else {
+            return nil
+        }
+        let helper = app.appendingPathComponent(helperRel)
+        let fm = FileManager.default
+        guard app.pathExtension == "app", fm.fileExists(atPath: helper.path) else { return nil }
+        return (app.path, helper.path)
     }
 }
 
@@ -288,6 +359,43 @@ public final class FilePairStore: VaultPairStore, @unchecked Sendable {
 }
 
 /// Team-signed builds: keys in the login keychain (service dev.remote.pair), records in `<directory>/pairs.json`.
+/// A key file an ad-hoc build left in `<directory>/keys` moves into the keychain when its pair is used (so pairs made
+/// with a dev build keep working after installing a signed one), and is removed when the pair is made again or
+/// removed: an ad-hoc helper started later would otherwise pair a new record with that old key.
 public final class KeychainPairStore: VaultPairStore, @unchecked Sendable {
-    public init(directory: URL) { super.init(directory: directory, vault: KeychainKeyVault()) }
+    private let files: FileKeyVault
+    public init(directory: URL) {
+        files = FileKeyVault(dir: directory.appendingPathComponent("keys", isDirectory: true))
+        super.init(directory: directory, vault: KeychainKeyVault())
+    }
+
+    public override func key(_ peerID: String) throws -> SymmetricKey {
+        do { return try vault.get(peerID) }
+        catch PairStoreError.notFound {
+            guard let rec = record(peerID), let k = try? files.get(peerID) else { throw PairStoreError.notFound }
+            do {
+                try vault.set(peerID, k, label: "Remote pairing: \(rec.peerName)")
+                try? files.delete(peerID)
+                log("pair store: moved the key file for \(rec.peerName) into the keychain")
+            } catch {
+                log("pair store: cannot move the key file for \(rec.peerName) into the keychain: \(error)")
+            }
+            return k
+        }
+    }
+
+    public override func save(_ record: PairRecord, key: SymmetricKey) throws {
+        try super.save(record, key: key)
+        try? files.delete(record.peerDeviceID)
+    }
+
+    public override func insertNew(_ record: PairRecord, key: SymmetricKey) throws {
+        try super.insertNew(record, key: key)
+        try? files.delete(record.peerDeviceID)
+    }
+
+    public override func remove(_ peerID: String) throws {
+        try super.remove(peerID)
+        if validPeerID(peerID) { try? files.delete(peerID) }
+    }
 }

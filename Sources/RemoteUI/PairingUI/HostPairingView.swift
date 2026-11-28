@@ -13,21 +13,24 @@ public final class HostPairingModel: ObservableObject {
     /// The "<peer> can control this Mac" toggle on the success screen (on by default on this side).
     @Published public var mayControl = true
     public let thisMacName: String
+    /// This Mac's addresses, for the other Mac's Add Mac by Address.
+    let addresses: ThisMacAddresses
     let hosting: HostingModel?
     let store: PairStore?
     private var sink: AnyCancellable?
     private var sawWindow = false
 
     /// A live model, driven by the hosting state.
-    init(hosting: HostingModel, store: PairStore, thisMacName: String) {
-        self.hosting = hosting; self.store = store; self.thisMacName = thisMacName
+    init(hosting: HostingModel, store: PairStore, thisMacName: String, addresses: ThisMacAddresses) {
+        self.hosting = hosting; self.store = store; self.thisMacName = thisMacName; self.addresses = addresses
         hostingOn = hosting.snapshot != nil
         sink = hosting.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sync() }
     }
 
     /// A still model for previews and screenshots: no service behind it.
-    public init(info: PairingWindowInfo?, hostingOn: Bool = true, thisMacName: String) {
+    public init(info: PairingWindowInfo?, hostingOn: Bool = true, thisMacName: String, addresses: [(String, String)] = []) {
         self.info = info; self.hostingOn = hostingOn; self.thisMacName = thisMacName
+        self.addresses = ThisMacAddresses(fixed: addresses)
         hosting = nil; store = nil
     }
 
@@ -100,6 +103,7 @@ public struct HostPairingView: View {
         }
         .frame(width: 400)
         .fixedSize(horizontal: false, vertical: true)
+        .task { await model.addresses.load(port: model.hosting?.snapshot?.port ?? defaultPort) }
     }
 
     private func content(_ now: Date) -> some View {
@@ -149,11 +153,20 @@ public struct HostPairingView: View {
                 .frame(minHeight: 34)
             } else {
                 (Text("On the other Mac, open Remote, choose ") + Text(model.thisMacName).bold()
-                 + Text(" under Nearby or Tailscale (or add it by address), and type this code."))
+                 + Text(" under Pair a Mac (or Nearby or Tailscale in the menu bar), and type this code."))
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                if !model.addresses.entries.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("To add this Mac by address, use one of these:")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                        ThisMacAddressRows(model: model.addresses)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)))
+                }
             }
             HStack {
                 Label("Expires in \(countdown(i.expires, now))", systemImage: "timer")

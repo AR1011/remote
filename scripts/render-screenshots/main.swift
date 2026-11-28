@@ -134,9 +134,11 @@ MainActor.assumeIsolated {
                                    address: "mac-mini.example-tail.ts.net", rttMs: 142, slow: true)
         write(card(MenuBarPanel(model: wan, actions: .none, now: now), scheme, radius: 12), "panel-relayed", scheme: scheme)
 
-        // Settings: This Mac (hosting and permissions), and Paired Macs.
+        // Settings: This Mac (hosting, its addresses and permissions), and Paired Macs.
+        let addrs0 = [("MacBook-Pro.local", "Local network"), ("192.168.1.24", "Local network"),
+                      ("macbook-pro.example-tail.ts.net", "Tailscale"), ("100.101.7.12", "Tailscale")]
         let s1 = fakeModel(.on(FakeData.snapshot(screenRecording: true, accessibility: false)))
-        write(windowCard(HostingSettingsView(hosting: s1.hosting, me: FakeData.me).frame(width: 620, height: 720), scheme),
+        write(windowCard(HostingSettingsView(hosting: s1.hosting, me: FakeData.me, addresses: ThisMacAddresses(fixed: addrs0)).frame(width: 620, height: 720), scheme),
               "settings-hosting", scheme: scheme)
         write(windowCard(PairedMacsView(model: s1, directory: s1.directory, actions: .none).frame(width: 720, height: 390), scheme),
               "settings-paired", scheme: scheme)
@@ -146,7 +148,10 @@ MainActor.assumeIsolated {
 
         // Pairing, on the Mac that shows the code.
         let code = PairingWindowInfo(code: "482913", expires: now.addingTimeInterval(272), state: .waiting)
-        write(windowCard(HostPairingView(model: HostPairingModel(info: code, thisMacName: "MacBook Pro"), now: now) {}, scheme),
+        let addrs = [("MacBook-Pro.local", "Local network"), ("192.168.1.24", "Local network"),
+                     ("macbook-pro.example-tail.ts.net", "Tailscale"), ("100.101.7.12", "Tailscale")]
+        write(windowCard(HostPairingView(model: HostPairingModel(info: code, thisMacName: "MacBook Pro", addresses: addrs),
+                                         now: now) {}, scheme),
               "pair-host-code", scheme: scheme)
         var entering = code; entering.state = .inProgress; entering.peerAddress = "192.168.1.21"
         write(windowCard(HostPairingView(model: HostPairingModel(info: entering, thisMacName: "MacBook Pro"), now: now) {}, scheme),

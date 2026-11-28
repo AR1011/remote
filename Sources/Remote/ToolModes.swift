@@ -19,6 +19,7 @@ import HostServiceAPI
 //   Remote --pairs list                     this Mac's pair records (no keys), as JSON
 //   Remote --pairs me                       this Mac's device identity, as JSON
 //   Remote --pairs allow PEER_ID on|off     the "Can control this Mac" switch of one pair (dev tools)
+//   Remote --key-probe write|write-legacy|read|remove ID   keychain access between the two apps (dev tools; KeyProbe.swift)
 //   Remote --pb-write NAME TYPE FILE [TYPE FILE…]  put one item with these types on the named pasteboard NAME (dev
 //                                           tools; the clipboard tests, with REMOTE_PASTEBOARD=NAME on a session)
 //   Remote --pb-read NAME TYPE              that type's bytes of NAME's first item to stdout; exit 1 if it has none
@@ -39,6 +40,9 @@ enum ToolMode {
         if let i = args.firstIndex(of: "--pair-cli") { pairCLI(Array(args[(i + 1)...])) }
         if let i = args.firstIndex(of: "--unpair-cli") { unpairCLI(Array(args[(i + 1)...])) }
         if let i = args.firstIndex(of: "--pairs") { pairsTool(Array(args[(i + 1)...])) }
+        #if REMOTE_DEV_TOOLS
+        if let i = args.firstIndex(of: "--key-probe") { KeyProbe.run(Array(args[(i + 1)...])) }
+        #endif
         for t in ["--pb-write", "--pb-read", "--pb-release"] {
             if let i = args.firstIndex(of: t) { pasteboardTool(t, Array(args[(i + 1)...])) }
         }

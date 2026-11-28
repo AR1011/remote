@@ -1,6 +1,7 @@
 import SwiftUI
 import HostServiceAPI
 import Pairing
+import Shared
 
 /// Settings › This Mac: the hosting switch, the permissions it needs, the port, and "Share clipboard".
 public struct HostingSettingsView: View {
@@ -10,7 +11,15 @@ public struct HostingSettingsView: View {
     @State private var shareClipboard = ClipboardSetting.enabled
     @State private var clipboardSaveFailed = false
 
-    public init(hosting: HostingModel, me: DeviceIdentity) { self.hosting = hosting; self.me = me }
+    /// This Mac's addresses (Launcher passes the live ones); nil hides the section.
+    @ObservedObject private var addresses: ThisMacAddresses
+    private let showAddresses: Bool
+
+    public init(hosting: HostingModel, me: DeviceIdentity, addresses: ThisMacAddresses? = nil) {
+        self.hosting = hosting; self.me = me
+        self.addresses = addresses ?? ThisMacAddresses(fixed: [])
+        showAddresses = addresses != nil
+    }
 
     public var body: some View {
         Form {
@@ -62,6 +71,18 @@ public struct HostingSettingsView: View {
                 Button("Turn Off", role: .destructive) { hosting.setEnabled(false) }
             } message: {
                 Text("Any session ends, and the virtual displays go away, so a Mac with its lid closed can sleep.")
+            }
+
+            if showAddresses && hosting.snapshot != nil && !addresses.entries.isEmpty {
+                Section {
+                    ThisMacAddressRows(model: addresses)
+                } header: {
+                    Text("Addresses")
+                } footer: {
+                    Text("Nearby Macs find this one by itself. From elsewhere, use Add Mac by Address on the other Mac with one of these.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .task(id: hosting.snapshot?.port) { await addresses.load(port: hosting.snapshot?.port ?? defaultPort) }
             }
 
             Section {

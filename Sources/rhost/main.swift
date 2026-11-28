@@ -453,6 +453,10 @@ for sig in [SIGTERM, SIGINT] {
     signalSources.append(s)
 }
 
+#if REMOTE_DEV_TOOLS
+if let i = CommandLine.arguments.firstIndex(of: "--key-probe") { KeyProbe.run(Array(CommandLine.arguments[(i + 1)...])) }
+#endif
+
 // Started by launchd, or by hand with --foreground; anything else (a double-click on Remote Host.app, a bare
 // relaunch) exits at once.
 guard underLaunchd || opts.foreground || opts.spikeVD != nil else {
@@ -491,6 +495,19 @@ if let spec = opts.spikeVD { spikeVirtualDisplay(spec) } else {
     DisplayPool.restore()
     let host = HostController()
     HostController.shared = host
+    // Dev only (scripts/e2e-pairing.sh): with --foreground and RHOST_DEV_PAIRCODE=1, SIGUSR1 opens a new pairing
+    // window (the code goes to the log). There is no XPC in that mode, so this stands in for the UI's "Pair…".
+    // Installed before start(): the listener logs "listening" from its own queue, and the test may signal at once
+    // (the default action would kill us); the handler runs on the main queue once the run loop starts.
+    #if REMOTE_DEV_TOOLS
+    if opts.foreground && hostEnv["RHOST_DEV_PAIRCODE"] == "1" {
+        signal(SIGUSR1, SIG_IGN)
+        let s = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        s.setEventHandler { log("SIGUSR1: opening a pairing window"); _ = HostController.shared.openPairing() }
+        s.resume()
+        signalSources.append(s)
+    }
+    #endif
     host.start()
     // The launch path (launchd vs LaunchServices) must not change what TCC grants us.
     log("permissions: screen recording=\(CGPreflightScreenCaptureAccess()) accessibility=\(AXIsProcessTrusted())")
@@ -504,17 +521,6 @@ if let spec = opts.spikeVD { spikeVirtualDisplay(spec) } else {
     } else {
         log("xpc: off (--foreground; the Mach service needs a launchd job)")
     }
-    // Dev only (scripts/e2e-pairing.sh): with --foreground and RHOST_DEV_PAIRCODE=1, SIGUSR1 opens a new pairing
-    // window (the code goes to the log). There is no XPC in that mode, so this stands in for the UI's "Pair…".
-    #if REMOTE_DEV_TOOLS
-    if opts.foreground && hostEnv["RHOST_DEV_PAIRCODE"] == "1" {
-        signal(SIGUSR1, SIG_IGN)
-        let s = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-        s.setEventHandler { log("SIGUSR1: opening a pairing window"); _ = HostController.shared.openPairing() }
-        s.resume()
-        signalSources.append(s)
-    }
-    #endif
     let poll = Timer(timeInterval: 2, repeats: true) { _ in HostController.shared.publish() }
     RunLoop.main.add(poll, forMode: .common)
     MirrorProbe.startIfRequested()

@@ -115,6 +115,10 @@ prefers the one at an address the record already has.
 - **Keys:** in an ad-hoc signed build (the default `scripts/bundle.sh`), each 32-byte key is a file
   `keys/<peerDeviceID>`, mode 0600 in a 0700 directory. In a team-signed build they go in the login keychain
   (service `dev.remote.pair`, not synchronised). `REMOTE_PAIR_STORE=file|keychain` overrides the choice.
+  Each item's access list trusts both Remote and Remote Host (by their designated requirements), so neither gets a
+  keychain prompt for a key the other stored; an item from 1.0.1 or earlier gets that list the first time it is
+  read. A key file left by an ad-hoc build moves into the keychain when its pair is first used, and a new pairing
+  or an unpair removes any leftover file for that peer.
 - **Settings** the UI and the helper share (Share clipboard) are in `settings.json` in the state directory. Without the file Share clipboard is on. A file that can't be read or decoded turns it off.
 
 ## Threat model

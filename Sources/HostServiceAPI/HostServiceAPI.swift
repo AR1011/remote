@@ -35,13 +35,16 @@ public struct HostStatusSnapshot: Codable, Equatable, Sendable {
     public var session: HostSessionInfo?
     public var pairing: PairingWindowInfo?
     public var lastEvent: String?        // "Wrong code from 192.168.1.20", "Unpaired by Studio"
+    /// The running helper's "version (build)" from its Info.plist; nil before 1.0.2 and outside a bundle. The UI
+    /// restarts a helper whose build isn't the one in its own bundle (Remote.app replaced while hosting).
+    public var helperBuild: String?
     // A public memberwise init, so the helper and the UI's fakes can build one.
     public init(listening: Bool, port: UInt16, screenRecording: Bool, accessibility: Bool, virtualDisplays: Int,
                 session: HostSessionInfo? = nil, pairing: PairingWindowInfo? = nil,
-                lastEvent: String? = nil) {
+                lastEvent: String? = nil, helperBuild: String? = nil) {
         self.listening = listening; self.port = port; self.screenRecording = screenRecording
         self.accessibility = accessibility; self.virtualDisplays = virtualDisplays; self.session = session
-        self.pairing = pairing; self.lastEvent = lastEvent
+        self.pairing = pairing; self.lastEvent = lastEvent; self.helperBuild = helperBuild
     }
 }
 

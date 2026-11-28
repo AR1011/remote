@@ -532,7 +532,7 @@ final class HostController {
         HostStatusSnapshot(listening: listening, port: opts.port, screenRecording: CGPreflightScreenCaptureAccess(),
                            accessibility: AXIsProcessTrusted(), virtualDisplays: DisplayPool.displays.count,
                            session: current.flatMap { $0.ended ? nil : $0.info }, pairing: pairingInfo,
-                           lastEvent: lastEvent)
+                           lastEvent: lastEvent, helperBuild: HelperProcess.build(of: Bundle.main))
     }
 
     /// Pushes the snapshot to the UI if it changed. Called on events, and every 2 s for RTT and permission changes.

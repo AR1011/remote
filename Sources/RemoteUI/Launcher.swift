@@ -68,6 +68,11 @@ public final class LauncherModel: ObservableObject {
     @Published var editing: SavedMac?
 
     public let services: RemoteServices
+    /// This Mac's addresses, for Hosting and the pairing window. Made-up ones with fake services (screenshots).
+    lazy var thisMacAddresses: ThisMacAddresses = services.isFake
+        ? ThisMacAddresses(fixed: [("MacBook-Pro.local", "Local network"), ("192.168.1.24", "Local network"),
+                                   ("macbook-pro.example-tail.ts.net", "Tailscale"), ("100.101.7.12", "Tailscale")])
+        : ThisMacAddresses(localHostName: services.me.localHostName, tailscale: services.tailscale)
     public let hosting: HostingModel
     public let directory: PeerDirectory
     private var storeToken: AnyObject?
@@ -522,7 +527,8 @@ public final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showHostPairing() {
-        let m = HostPairingModel(hosting: model.hosting, store: model.services.store, thisMacName: model.services.me.name)
+        let m = HostPairingModel(hosting: model.hosting, store: model.services.store, thisMacName: model.services.me.name,
+                                 addresses: model.thisMacAddresses)
         if model.hosting.snapshot != nil { m.open() }
         present("host-pairing", title: "Pair a New Mac", HostPairingView(model: m) { [weak self] in
             self?.closeWindow("host-pairing")
@@ -767,7 +773,7 @@ public struct LauncherView: View {
 
     @ViewBuilder private var detail: some View {
         switch model.sidebar {
-        case .hosting?: HostingSettingsView(hosting: hosting, me: model.services.me)
+        case .hosting?: HostingSettingsView(hosting: hosting, me: model.services.me, addresses: model.thisMacAddresses)
         case .paired?: PairedMacsView(model: model, directory: directory, actions: actions)
         case .mac?, nil:
             if let i = model.selectedIndex {
@@ -777,7 +783,7 @@ public struct LauncherView: View {
                 ContentUnavailableView {
                     Label("No Mac selected", systemImage: "laptopcomputer")
                 } description: {
-                    Text("Pair a Mac from Nearby or Tailscale in the menu bar, or add one by address.")
+                    Text("Pair a Mac listed under Pair a Mac, or add one by address.")
                 } actions: {
                     Button("Add Mac by Address…", action: actions.addMac)
                 }
@@ -807,6 +813,24 @@ public struct LauncherView: View {
                             Divider()
                             Button("Delete", role: .destructive) { model.delete(m.id) }
                         }
+                }
+            }
+            // Macs to pair with, as in the menu bar panel: unpaired ones seen nearby, and Tailscale ones online.
+            let nearby = directory.macs.filter { $0.status == .nearby }
+            let tailnet = directory.tailscaleRunning ? directory.macs.filter { $0.status == .tailnet && $0.online } : []
+            if !nearby.isEmpty || !tailnet.isEmpty {
+                Section("Pair a Mac") {
+                    ForEach(nearby + tailnet) { k in
+                        HStack(spacing: 6) {
+                            SidebarRow(symbol: k.icon.symbol, title: k.name,
+                                       subtitle: k.acceptingPairing ? "Ready to pair" : k.status == .tailnet ? "Tailscale" : "Nearby",
+                                       dot: nil)
+                            Spacer(minLength: 4)
+                            Button("Pair…") { actions.pair(k) }
+                                .controlSize(.small)
+                                .buttonStyle(.bordered)
+                        }
+                    }
                 }
             }
         }

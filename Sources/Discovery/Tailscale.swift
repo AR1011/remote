@@ -16,7 +16,15 @@ public struct TailscalePeer: Equatable, Sendable {
 }
 
 /// peers() returns nil when Tailscale is not running.
-public protocol TailscaleListing: AnyObject { func peers() async -> [TailscalePeer]?; var available: Bool { get } }
+public protocol TailscaleListing: AnyObject {
+    func peers() async -> [TailscalePeer]?
+    var available: Bool { get }
+    /// This Mac's own tailnet addresses; empty when Tailscale isn't running.
+    func selfAddresses(port: UInt16) async -> [PeerAddress]
+}
+public extension TailscaleListing {
+    func selfAddresses(port: UInt16) async -> [PeerAddress] { [] }
+}
 
 /// Tailnet peers from the Tailscale CLI (`status --json`). Degrades silently: no CLI → `available == false`; not
 /// running, a timeout or bad JSON → `peers() == nil`. Each call runs the CLI off the main thread with a 3 s limit.

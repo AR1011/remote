@@ -47,11 +47,33 @@ public final class HostService: HostServiceControlling, @unchecked Sendable {   
         unregisteredForDevAgent = false
         switch agent.status {
         case .enabled:
+            // The job may belong to another copy of Remote (an old build somewhere else registered the same label):
+            // then this copy's status reads enabled, but launchd runs the other helper, which uses its own code and
+            // key store. Register this copy's helper again, once per launch.
+            if !reregistered, let other = HelperProcess.foreignHelper(ours: HelperProcess.bundledHelperPath) {
+                reregister("Remote Host is running from another copy of Remote (\(other))")
+                return
+            }
+            if !reregistered, HelperProcess.staleHelper(ours: HelperProcess.bundledHelperPath) {
+                reregister("Remote Host is still running from before this copy was updated")
+                return
+            }
             connect()
+            // Remote.app was replaced in place while hosting: launchd still runs the old helper from memory.
+            if !reregistered, let s = snapshot, let mine = HelperProcess.bundledHelperBuild, s.helperBuild != mine {
+                reregister("Remote Host runs \(s.helperBuild ?? "an older build"), this copy has \(mine)")
+                return
+            }
             if let s = snapshot { state = .on(s); waitingSince = nil; return }
             let since = waitingSince ?? Date()
             waitingSince = since
-            state = Date().timeIntervalSince(since) > 20 ? .failed("Remote Host isn’t responding.") : .starting
+            if Date().timeIntervalSince(since) > 20 {
+                // Nothing answers (the job can't start, or isn't ours and isn't running): one re-registration first.
+                if !reregistered { reregister("no answer from Remote Host for 20 s"); return }
+                state = .failed("Remote Host isn’t responding.")
+            } else {
+                state = .starting
+            }
         case .requiresApproval:
             disconnect()
             state = .requiresApproval
@@ -59,6 +81,24 @@ public final class HostService: HostServiceControlling, @unchecked Sendable {   
             disconnect()
             state = .off
         }
+    }
+
+    /// Set after the one re-registration a launch may do.
+    private var reregistered = false
+
+    /// Unregisters the agent (that boots out the job, whichever copy registered it) and registers this copy's.
+    private func reregister(_ why: String) {
+        reregistered = true
+        log("hosting: \(why): registering this copy's helper again")
+        disconnect()
+        do {
+            try agent.unregister()
+            try agent.register()
+        } catch {
+            log("hosting: re-registering failed: \(error.localizedDescription)")
+        }
+        state = .starting
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.refresh() }
     }
 
     private func connect() {
